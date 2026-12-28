@@ -220,11 +220,11 @@ Healing platforms use two colliders: a solid one to stand on, and a child trigge
 
 ## ScreenShots
 
-![GamePlay](screenshots/Gameplay.png)
-![GamePlay](screenshots/Gameplay1.png)
-![Auth](screenshots/Auth.png)
-![Login](screenshots/Login.png)
-![MainMenu](screenshots/MainMenu.png)
+![GamePlay](Defend-of-Home/screenshots/Gameplay.png)
+![GamePlay](Defend-of-Home/screenshots/Gameplay1.png)
+![Auth](Defend-of-Home/screenshots/Auth.png)
+![Login](Defend-of-Home/screenshots/Login.png)
+![MainMenu](Defend-of-Home/screenshots/MainMenu.png)
 
 
 ## Roadmap ideas
