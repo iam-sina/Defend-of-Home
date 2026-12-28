@@ -218,15 +218,6 @@ Healing platforms use two colliders: a solid one to stand on, and a child trigge
 - The settings screen is a placeholder
 - Matches that are abandoned through the pause menu are not saved
 
-## ScreenShots
-
-![GamePlay](Defend-of-Home/screenshots/Gameplay.png)
-![GamePlay](Defend-of-Home/screenshots/Gameplay1.png)
-![Auth](Defend-of-Home/screenshots/Auth.png)
-![Login](Defend-of-Home/screenshots/Login.png)
-![MainMenu](Defend-of-Home/screenshots/MainMenu.png)
-
-
 ## Roadmap ideas
 
 - Volume settings
