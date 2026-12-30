@@ -488,4 +488,246 @@ public static class Database
         }
     }
 }
+// ================= ADMIN =================
+
+    private static bool IsAdminId(SqliteConnection c, int adminId)
+    {
+        using (SqliteCommand cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT COUNT(*) FROM Users u JOIN Roles r ON r.role_id = u.role_id " +
+                            "WHERE u.user_id = @id AND r.role_name = 'Admin' AND u.is_active = 1;";
+            cmd.Parameters.AddWithValue("@id", adminId);
+            return (long)cmd.ExecuteScalar() > 0;
+        }
+    }
+
+    private static bool FindUser(SqliteConnection c, string username, out int id, out string role)
+    {
+        id = 0; role = null;
+        using (SqliteCommand cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT u.user_id, r.role_name FROM Users u " +
+                            "JOIN Roles r ON r.role_id = u.role_id WHERE u.username = @u;";
+            cmd.Parameters.AddWithValue("@u", (username ?? "").Trim());
+            using (SqliteDataReader rd = cmd.ExecuteReader())
+            {
+                if (!rd.Read()) return false;
+                id = rd.GetInt32(0);
+                role = rd.GetString(1);
+                return true;
+            }
+        }
+    }
+
+    private static void LogAdminAction(SqliteConnection c, int adminId, string action,
+                                    string targetType, long targetId, string details)
+    {
+        using (SqliteCommand cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "INSERT INTO AdminLog (admin_user_id, action, target_type, target_id, details, machine_name) " +
+                            "VALUES (@a, @act, @tt, @ti, @d, @m);";
+            cmd.Parameters.AddWithValue("@a", adminId);
+            cmd.Parameters.AddWithValue("@act", action);
+            cmd.Parameters.AddWithValue("@tt", targetType);
+            cmd.Parameters.AddWithValue("@ti", targetId);
+            cmd.Parameters.AddWithValue("@d", (object)details ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@m", Environment.MachineName);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    private static string[] ReadRow(SqliteDataReader rd)
+    {
+        string[] row = new string[rd.FieldCount];
+        for (int i = 0; i < row.Length; i++) row[i] = rd.IsDBNull(i) ? "" : rd.GetValue(i).ToString();
+        return row;
+    }
+
+    private static List<string[]> AdminQuery(int adminId, string sql, int limit)
+    {
+        Init();
+        List<string[]> rows = new List<string[]>();
+        using (SqliteConnection c = Open())
+        {
+            if (!IsAdminId(c, adminId)) return rows;
+            using (SqliteCommand cmd = c.CreateCommand())
+            {
+                cmd.CommandText = sql;
+                cmd.Parameters.AddWithValue("@l", limit);
+                using (SqliteDataReader rd = cmd.ExecuteReader())
+                {
+                    while (rd.Read()) rows.Add(ReadRow(rd));
+                }
+            }
+        }
+        return rows;
+    }
+
+    // columns: id, username, role, matches, last login
+    public static List<string[]> GetUserList(int adminId)
+    {
+        return AdminQuery(adminId,
+            "SELECT u.user_id, u.username, r.role_name, " +
+            "(SELECT COUNT(*) FROM MatchPlayers mp WHERE mp.user_id = u.user_id), u.last_login_at " +
+            "FROM Users u JOIN Roles r ON r.role_id = u.role_id ORDER BY u.user_id LIMIT @l;", 100);
+    }
+
+    // columns: id, started, seconds, p1 name, p1 score, p2 name, p2 score, winner
+    public static List<string[]> GetAllMatches(int adminId, int limit)
+    {
+        return AdminQuery(adminId,
+            "SELECT m.match_id, m.started_at, m.duration_seconds, p1.player_name, p1.score, " +
+            "p2.player_name, p2.score, IFNULL(w.username, '-') " +
+            "FROM Matches m " +
+            "JOIN MatchPlayers p1 ON p1.match_id = m.match_id AND p1.player_slot = 1 " +
+            "JOIN MatchPlayers p2 ON p2.match_id = m.match_id AND p2.player_slot = 2 " +
+            "LEFT JOIN Users w ON w.user_id = m.winner_user_id " +
+            "ORDER BY m.match_id DESC LIMIT @l;", limit);
+    }
+
+    // columns: time, action, who, details
+    public static List<string[]> GetAdminLog(int adminId, int limit)
+    {
+        return AdminQuery(adminId,
+            "SELECT l.logged_at, l.action, IFNULL(a.username, IFNULL(l.attempted_username, '-')), IFNULL(l.details, '') " +
+            "FROM AdminLog l LEFT JOIN Users a ON a.user_id = l.admin_user_id " +
+            "ORDER BY l.log_id DESC LIMIT @l;", limit);
+    }
+
+    // All actions below return null on success, or an error message
+
+    public static string SetRole(int adminId, string username, string newRole)
+    {
+        Init();
+        if (newRole != "Admin" && newRole != "User") return "Invalid role.";
+        try
+        {
+            using (SqliteConnection c = Open())
+            {
+                if (!IsAdminId(c, adminId)) return "Only an admin can do this.";
+
+                int id; string role;
+                if (!FindUser(c, username, out id, out role)) return "User not found.";
+                if (role == "Guest") return "Guest accounts can't be changed.";
+                if (id == adminId && newRole != "Admin") return "You can't remove your own admin role.";
+                if (role == newRole) return "That user is already " + newRole + ".";
+
+                using (SqliteCommand cmd = c.CreateCommand())
+                {
+                    cmd.CommandText = "UPDATE Users SET role_id = (SELECT role_id FROM Roles WHERE role_name = @r) WHERE user_id = @id;";
+                    cmd.Parameters.AddWithValue("@r", newRole);
+                    cmd.Parameters.AddWithValue("@id", id);
+                    cmd.ExecuteNonQuery();
+                }
+                LogAdminAction(c, adminId, "ChangeRole", "User", id, "Role: " + role + " -> " + newRole);
+                return null;
+            }
+        }
+        catch (Exception e) { return "Database error: " + e.Message; }
+    }
+
+    public static string ResetPassword(int adminId, string username, string newPassword)
+    {
+        Init();
+        if (string.IsNullOrEmpty(newPassword) || newPassword.Length < 4) return "New password must be at least 4 characters.";
+        try
+        {
+            using (SqliteConnection c = Open())
+            {
+                if (!IsAdminId(c, adminId)) return "Only an admin can do this.";
+
+                int id; string role;
+                if (!FindUser(c, username, out id, out role)) return "User not found.";
+                if (role == "Guest") return "Guest accounts have no password.";
+
+                byte[] salt = new byte[16];
+                using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider()) rng.GetBytes(salt);
+
+                using (SqliteCommand cmd = c.CreateCommand())
+                {
+                    cmd.CommandText = "UPDATE Users SET password_hash = @h, password_salt = @s WHERE user_id = @id;";
+                    cmd.Parameters.AddWithValue("@h", Hash(newPassword, salt));
+                    cmd.Parameters.AddWithValue("@s", Convert.ToBase64String(salt));
+                    cmd.Parameters.AddWithValue("@id", id);
+                    cmd.ExecuteNonQuery();
+                }
+                LogAdminAction(c, adminId, "ResetPassword", "User", id, "Password reset for " + username.Trim());
+                return null;
+            }
+        }
+        catch (Exception e) { return "Database error: " + e.Message; }
+    }
+
+    public static string DeleteUser(int adminId, string username)
+    {
+        Init();
+        try
+        {
+            using (SqliteConnection c = Open())
+            {
+                if (!IsAdminId(c, adminId)) return "Only an admin can do this.";
+
+                int id; string role;
+                if (!FindUser(c, username, out id, out role)) return "User not found.";
+                if (role == "Guest") return "Guest accounts can't be deleted.";
+                if (id == adminId) return "You can't delete your own account.";
+
+                using (SqliteCommand cmd = c.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT COUNT(*) FROM MatchPlayers WHERE user_id = @id;";
+                    cmd.Parameters.AddWithValue("@id", id);
+                    long matches = (long)cmd.ExecuteScalar();
+                    if (matches > 0) return "This user has " + matches + " saved matches. Delete those matches first, or keep the account.";
+                }
+
+                using (SqliteCommand cmd = c.CreateCommand())
+                {
+                    cmd.CommandText = "DELETE FROM Users WHERE user_id = @id;";
+                    cmd.Parameters.AddWithValue("@id", id);
+                    cmd.ExecuteNonQuery();
+                }
+                LogAdminAction(c, adminId, "DeleteUser", "User", id, "Deleted " + username.Trim());
+                return null;
+            }
+        }
+        catch (Exception e) { return "Could not delete: " + e.Message; }
+    }
+
+    public static string DeleteMatch(int adminId, int matchId)
+    {
+        Init();
+        try
+        {
+            using (SqliteConnection c = Open())
+            {
+                if (!IsAdminId(c, adminId)) return "Only an admin can do this.";
+
+                using (SqliteCommand cmd = c.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT COUNT(*) FROM Matches WHERE match_id = @id;";
+                    cmd.Parameters.AddWithValue("@id", matchId);
+                    if ((long)cmd.ExecuteScalar() == 0) return "Match not found.";
+                }
+
+                using (SqliteCommand cmd = c.CreateCommand())
+                {
+                    cmd.CommandText = "DELETE FROM Matches WHERE match_id = @id;";   // MatchPlayers rows go too (CASCADE)
+                    cmd.Parameters.AddWithValue("@id", matchId);
+                    cmd.ExecuteNonQuery();
+                }
+                LogAdminAction(c, adminId, "DeleteMatch", "Match", matchId, "Deleted match " + matchId);
+                return null;
+            }
+        }
+        catch (Exception e) { return "Could not delete: " + e.Message; }
+    }
+
+    public static void LogExport(int adminId, string details)
+    {
+        Init();
+        using (SqliteConnection c = Open())
+        {
+            if (IsAdminId(c, adminId)) LogAdminAction(c, adminId, "ExportReport", "Match", 0, details);
+        }
+    }
 }

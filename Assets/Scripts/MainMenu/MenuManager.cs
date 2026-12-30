@@ -20,6 +20,8 @@ public class MenuManager : MonoBehaviour
     [SerializeField] GameObject settingsPanel;
     [SerializeField] GameObject historyPanel;
     [SerializeField] GameObject boardPanel;
+    [SerializeField] GameObject adminPanel;
+    [SerializeField] GameObject adminButton;   // on the main menu, hidden for non-admins
 
     [Header("Login / Sign up inputs")]
     [SerializeField] TMP_InputField loginUser;
@@ -51,7 +53,7 @@ public class MenuManager : MonoBehaviour
     void Awake()
     {
         allPanels = new[] { titlePanel, authPanel, loginPanel, signupPanel, menuPanel,
-                            settingsPanel, historyPanel, boardPanel };
+                    settingsPanel, historyPanel, boardPanel, adminPanel };
     }
 
     void Start()
@@ -143,6 +145,7 @@ public class MenuManager : MonoBehaviour
         Debug.Log("ShowMainMenu | IsGuest=" + PlayerSession.IsGuest + " | Username=" + PlayerSession.Username + " | IsLoggedIn=" + PlayerSession.IsLoggedIn);
         whoLabel.text = PlayerSession.IsGuest ? "Playing as guest" : "Signed in as " + PlayerSession.Username;
         matchHistoryButton.SetActive(PlayerSession.IsLoggedIn);   // guests don't see it
+        if (adminButton != null) adminButton.SetActive(SaveSystem.IsPlayer1Admin());
         Show(menuPanel);
     }
 
@@ -198,5 +201,10 @@ public class MenuManager : MonoBehaviour
     {
         Debug.Log("LoadGame -> scene '" + gameSceneName + "'");
         SceneManager.LoadScene(gameSceneName);
+    }
+    public void OpenAdmin()
+    {
+        if (!SaveSystem.IsPlayer1Admin()) return;   // extra safety
+        Show(adminPanel);
     }
 }

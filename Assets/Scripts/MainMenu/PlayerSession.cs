@@ -114,4 +114,10 @@ public static class SaveSystem
         }
         return list;
     }
+    public static bool IsPlayer1Admin()
+    {
+        if (!PlayerSession.IsLoggedIn) return false;
+        UserInfo u = Database.GetUser(PlayerSession.Username);
+        return u != null && u.role == "Admin";
+    }
 }
